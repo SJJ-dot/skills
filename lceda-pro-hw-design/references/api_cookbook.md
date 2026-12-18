@@ -127,3 +127,8 @@ await eda.sys_FileSystem.saveFileToFileSystem(DIR+'/rev_bom.csv', new Blob([txt]
 7. **网络标签**：改原理图网络时，wire 的 net 与其 Name 属性要一起改；删 wire 前先删其 attribute。
 8. **丝印层**：顶层丝印 layerId=3、底层=4；检查丝印重叠/压焊盘时要把线宽算进去（墨线边缘间距 = 中心距 − 线宽/2 之和）。
 9. **单位**：PCB API 全部 mil；封装源文件 body 内坐标同为 mil；复杂多边形 `complexPolygon` 的填充数据单位可能为 0.1mil（×10 转 mil），仅用于离线分析。
+10. **只改原理图属性不 `sync` → Netlist Error**：改 `Add into BOM`/`Manufacturer Part` 等属性后必须 `eda.pcb_Document.importChanges(undefined,true)` 再 `restart`+DRC；否则第一次 DRC 会报 `Netlist Error`，浪费一轮重启/DRC。用 `lceda_runner.py sync` 或 `bom-edit ... --sync` 避免。
+11. **BOM 属性覆盖不改 Device/封装**：`Manufacturer Part`/`Supplier Part` 等只是原理图属性，改后 BOM 会变，但符号/封装/3D 仍指向旧 Device；同封装同引脚可覆盖，异封装必须换器件并改 PCB。换料前用 `part <C编号> --compare-des <位号>` 核对焊盘，且人工核对引脚/绕组/极性。
+12. **旧快照会骗人**：删器件/改板后若 `logs/board_snap.json` 未刷新，元件数/坐标仍是旧的；`check`/`find` 会按工程文件 mtime 检测过期并自动 `snap`（stderr 提示 `[cache] snapshot stale`）。
+13. **底层封装的 y 轴**：`lib_Footprint.getDocumentSource` 给的是顶视封装坐标；底层元件（layer=2）在板上是镜像的，`part --compare-des` 比较时要对候选焊盘做 y→-y（工具已处理）；否则会把 L3 这类底层器件误判为焊盘不重叠。
+14. **EDA 重启后就绪**：`lceda-pro open` 返回 sessionId 不代表 EDA 已完成加载；`verify` 里用轻量 `return {ready:true}` 探针轮询（10s/次，最多 90s），避免刚重启就发 180s 的 snap 导致 REQUEST_TIMEOUT。

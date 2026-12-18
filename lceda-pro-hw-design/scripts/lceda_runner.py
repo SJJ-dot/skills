@@ -8,9 +8,14 @@ Usage (run inside the project/eda_cli working directory):
   python lceda_runner.py snap [--out logs/board_snap.json]
   python lceda_runner.py drc [--out logs/drc.json]
   python lceda_runner.py render [--out logs/board.png]
-  python lceda_runner.py check [--snap logs/board_snap.json]
+  python lceda_runner.py check [--snap logs/board_snap.json] [--refresh]
   python lceda_runner.py export [out_dir]
-  python lceda_runner.py find <net_or_designator>
+  python lceda_runner.py find <net_or_designator> [--refresh]
+  python lceda_runner.py sync                 # schematic -> PCB importChanges + rebuild pours + save
+  python lceda_runner.py bom-edit --set "D11:Add into BOM=yes" --set "L3:Manufacturer Part=FACM7060F-701T" [--sync]
+  python lceda_runner.py bom-edit --json logs/bom_edits.json [--sync]
+  python lceda_runner.py part C20624725 [C33484 ...] [--compare-des Q1] [--out logs/part_query.json]
+  python lceda_runner.py verify [--sync]      # sync (optional) -> restart -> snap -> DRC -> silk check
 
 State is stored in ./.lceda_state.json (eprj3 path + session id).
 """
@@ -22,6 +27,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 JS_DIR = os.path.join(HERE, "js")
@@ -110,6 +116,63 @@ def jstr(path):
     return json.dumps(os.path.abspath(path).replace("\\", "/"))
 
 
+# ---------------- cache freshness ----------------
+
+def _project_mtime():
+    """Newest mtime of the project file / pcb / sch directories, or 0 if unknown."""
+    try:
+        st = load_state()
+    except SystemExit:
+        return 0.0
+    eprj = st.get("eprj3")
+    if not eprj:
+        return 0.0
+    root = os.path.dirname(eprj)
+    newest = 0.0
+    candidates = [eprj]
+    for sub in ("pcb", "sch"):
+        d = os.path.join(root, sub)
+        if os.path.isdir(d):
+            for dirpath, _dirs, files in os.walk(d):
+                for fn in files:
+                    candidates.append(os.path.join(dirpath, fn))
+    for p in candidates:
+        try:
+            newest = max(newest, os.path.getmtime(p))
+        except OSError:
+            pass
+    return newest
+
+
+def snap_stale(snap_path):
+    """Return (stale, delta_seconds). stale=True if snapshot is older than project files."""
+    if not os.path.exists(snap_path):
+        return True, None
+    pm = _project_mtime()
+    if not pm:
+        return False, None
+    try:
+        sm = os.path.getmtime(snap_path)
+    except OSError:
+        return True, None
+    delta = pm - sm
+    return (delta > 1.0), round(delta, 1)
+
+
+def ensure_snap(snap_path, refresh=False, auto=True):
+    """Make sure snapshot exists and is not older than project files; auto snap if needed."""
+    stale, delta = snap_stale(snap_path)
+    if not os.path.exists(snap_path):
+        cmd_snap(argparse.Namespace(out=snap_path))
+        return
+    if refresh or (stale and auto):
+        if stale and os.path.exists(snap_path):
+            print("[cache] snapshot stale by %ss -> refreshing" % delta, file=sys.stderr)
+        cmd_snap(argparse.Namespace(out=snap_path))
+    elif stale:
+        print("[cache] WARNING: snapshot may be stale by %ss; run snap" % delta, file=sys.stderr)
+
+
 def cmd_open(a):
     open_project(a.eprj3)
 
@@ -126,18 +189,185 @@ def cmd_invoke(a):
     print(json.dumps(val, ensure_ascii=False)[:6000])
 
 
+def snap_run(out):
+    out = os.path.abspath(out).replace("\\", "/")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    return invoke_text(template("snap.js", {"'__OUT__'": jstr(out)}), timeout=180)
+
+
 def cmd_snap(a):
     out = os.path.abspath(a.out).replace("\\", "/")
-    os.makedirs(os.path.dirname(out), exist_ok=True)
-    val = invoke_text(template("snap.js", {"'__OUT__'": jstr(out)}), timeout=180)
+    val = snap_run(out)
     print(json.dumps({"snap": out, "result": val}, ensure_ascii=False))
 
 
-def cmd_drc(a):
-    out = os.path.abspath(a.out).replace("\\", "/")
+def drc_run(out):
+    out = os.path.abspath(out).replace("\\", "/")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     val = invoke_text(template("drc.js", {"'__OUT__'": jstr(out)}), timeout=300)
-    print(json.dumps({"drc": out, "count": val.get("count"), "sample": val.get("sample", [])[:8]}, ensure_ascii=False))
+    return {"out": out, "count": val.get("count"), "sample": val.get("sample", [])[:8]}
+
+
+def cmd_drc(a):
+    r = drc_run(a.out)
+    print(json.dumps({"drc": r["out"], "count": r["count"], "sample": r["sample"]}, ensure_ascii=False))
+
+
+def cmd_sync(a):
+    val = invoke_text(template("sync.js", {}), timeout=180)
+    print(json.dumps({"sync": val}, ensure_ascii=False))
+
+
+def parse_bom_updates(a):
+    updates = {}
+    jf = getattr(a, "json_file", None)
+    if jf:
+        d = json.load(open(jf, encoding="utf-8"))
+        if not isinstance(d, dict):
+            raise SystemExit("--json must be {DES: {attr: value}}")
+        for des, kv in d.items():
+            if not isinstance(kv, dict):
+                raise SystemExit("--json must be {DES: {attr: value}} (bad entry %r)" % des)
+            updates.setdefault(str(des), {}).update({str(k): str(v) for k, v in kv.items()})
+    for item in getattr(a, "sets", []) or []:
+        if ":" not in item:
+            raise SystemExit("--set format: DES:KEY=VALUE (got %r)" % item)
+        des, rest = item.split(":", 1)
+        if "=" not in rest:
+            raise SystemExit("--set format: DES:KEY=VALUE (got %r)" % item)
+        key, val = rest.split("=", 1)
+        updates.setdefault(des.strip(), {})[key.strip()] = val.strip()
+    return updates
+
+
+def cmd_bom_edit(a):
+    updates = parse_bom_updates(a)
+    if not updates:
+        raise SystemExit("no updates; use --set DES:KEY=VALUE or --json file")
+    val = invoke_text(template("bom_edit.js", {"__UPDATES__": json.dumps(updates, ensure_ascii=False)}), timeout=a.timeout)
+    print(json.dumps({"bom_edit": val}, ensure_ascii=False))
+    if getattr(a, "sync", False):
+        cmd_sync(argparse.Namespace())
+
+
+def compare_part_with_board(snap, des, part):
+    comp = next((c for c in snap.get("comps", []) if c.get("des") == des), None)
+    if not comp:
+        return {"error": "designator not in snapshot: %s" % des}
+    cur = {}
+    rot = comp.get("rot") or 0
+    th = math.radians(-rot)
+    cs, sn = math.cos(th), math.sin(th)
+    for p in snap.get("pads", []):
+        if p.get("comp") != comp["id"]:
+            continue
+        try:
+            w, h = p["pad"][1], p["pad"][2]
+        except Exception:
+            continue
+        dx, dy = p["x"] - comp["x"], p["y"] - comp["y"]
+        rx = dx * cs - dy * sn
+        ry = dx * sn + dy * cs
+        cur[str(p["n"])] = {"x": rx, "y": ry, "w": w, "h": h}
+    cand = {str(p["n"]): p for p in part.get("pads", [])}
+    common = sorted(set(cur) & set(cand))
+    missing_in_board = sorted(set(cand) - set(cur))
+    missing_in_candidate = sorted(set(cur) - set(cand))
+    all_overlap = bool(common) and not missing_in_board and not missing_in_candidate
+    max_delta = 0.0
+    details = []
+    bottom = comp.get("layer") == 2
+    for n in common:
+        c, q = cur[n], cand[n]
+        qx = q.get("x") or 0
+        qy = q.get("y") or 0
+        if bottom:
+            qy = -qy
+        dx = abs(qx - c["x"])
+        dy = abs(qy - c["y"])
+        max_delta = max(max_delta, dx, dy)
+        qw, qh = q.get("w") or 0, q.get("h") or 0
+        if abs(((q.get("angle") or 0) % 180) - 90) < 10:
+            qw, qh = qh, qw
+        overlap_x = dx < (c["w"] + qw) / 2.0
+        overlap_y = dy < (c["h"] + qh) / 2.0
+        if not (overlap_x and overlap_y):
+            all_overlap = False
+        details.append({
+            "n": n, "dx": round(dx, 1), "dy": round(dy, 1),
+            "cur_wh": [round(c["w"], 1), round(c["h"], 1)],
+            "cand_wh": [round(qw, 1), round(qh, 1)],
+            "overlap": bool(overlap_x and overlap_y),
+        })
+    return {
+        "des": des,
+        "cur_fp": comp.get("fpName"),
+        "cand_fp": part.get("footprintName"),
+        "pad_numbers_match": not missing_in_board and not missing_in_candidate,
+        "all_pads_overlap": bool(all_overlap),
+        "max_center_delta_mil": round(max_delta, 1),
+        "missing_in_board": missing_in_board,
+        "missing_in_candidate": missing_in_candidate,
+        "pads": details,
+        "note": "all_pads_overlap=true 只说明焊盘可覆盖；还需确认引脚定义/绕组/极性/3D 与周边限高",
+    }
+
+
+def cmd_part(a):
+    codes = [c.strip() for c in a.codes if c.strip()]
+    if not codes:
+        raise SystemExit("no LCSC code given")
+    res = invoke_text(template("part_query.js", {"__CODES__": json.dumps(codes)}), timeout=180)
+    if getattr(a, "compare_des", None):
+        try:
+            snap = json.load(open(a.snap, encoding="utf-8"))
+        except Exception as e:
+            res["compare_error"] = str(e)
+            snap = None
+        if snap:
+            for rec in res.get("parts", []):
+                rec["compare"] = compare_part_with_board(snap, a.compare_des, rec)
+    if getattr(a, "out", None):
+        out = os.path.abspath(a.out)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        json.dump(res, open(out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        print(json.dumps({
+            "out": out,
+            "parts": [{"code": p.get("code"), "name": p.get("name"), "pads": len(p.get("pads", [])), "compare": p.get("compare")} for p in res.get("parts", [])],
+            "errs": res.get("errs"),
+        }, ensure_ascii=False))
+    else:
+        print(json.dumps(res, ensure_ascii=False, separators=(",", ":"))[:6000])
+
+
+def cmd_verify(a):
+    if getattr(a, "sync", False):
+        val = invoke_text(template("sync.js", {}), timeout=180)
+        print(json.dumps({"sync": val}, ensure_ascii=False))
+    st = load_state()
+    open_project(st["eprj3"], quiet=True)
+    ok = False
+    t0 = time.time()
+    while time.time() - t0 < 90:
+        try:
+            probe = invoke_text("return {ready:true};", timeout=10)
+            if probe and probe.get("ready"):
+                ok = True
+                break
+        except SystemExit:
+            pass
+        time.sleep(1.0)
+    if not ok:
+        raise SystemExit("EDA not ready after restart (90s)")
+    snap_path = os.path.abspath(a.snap).replace("\\", "/")
+    snap_run(snap_path)
+    dr = drc_run(a.drc_out)
+    chk = check_result(snap_path)
+    print(json.dumps({
+        "drc": {"out": dr["out"], "count": dr["count"], "sample": dr["sample"]},
+        "silk": {"overlaps": chk["silk_overlaps"], "over_pad": chk["silk_over_other_pad"], "tight_lt2": len(chk["silk_tight_lt2mil"])},
+        "stats": chk["stats"],
+    }, ensure_ascii=False, indent=1))
 
 
 def cmd_render(a):
@@ -162,8 +392,7 @@ def cmd_export(a):
 
 
 def cmd_find(a):
-    if getattr(a, "refresh", False) or not os.path.exists(a.snap):
-        cmd_snap(argparse.Namespace(out=a.snap))
+    ensure_snap(a.snap, refresh=getattr(a, "refresh", False))
     snap = json.load(open(a.snap, encoding="utf-8"))
     q = a.query
     comps = [c for c in snap["comps"] if c["des"] == q or c["des"] == q.upper()]
@@ -293,10 +522,8 @@ def geom_bbox(polys, circles, pad=0):
     return (min(xs), min(ys), max(xs), max(ys))
 
 
-def cmd_check(a):
-    if getattr(a, "refresh", False) or not os.path.exists(a.snap):
-        cmd_snap(argparse.Namespace(out=a.snap))
-    snap = json.load(open(a.snap, encoding="utf-8"))
+def check_result(snap_path):
+    snap = json.load(open(snap_path, encoding="utf-8"))
     comps, fps = snap["comps"], snap["fpSilk"]
     geoms = {}
     for c in comps:
@@ -353,6 +580,12 @@ def cmd_check(a):
         "silk_tight_lt2mil": sorted(tight)[:20],
         "silk_over_other_pad": sorted([list(k) + [v] for k, v in hits.items()]),
     }
+    return res
+
+
+def cmd_check(a):
+    ensure_snap(a.snap, refresh=getattr(a, "refresh", False))
+    res = check_result(a.snap)
     print(json.dumps(res, ensure_ascii=False, indent=1))
 
 
@@ -368,6 +601,10 @@ def main():
     p = sub.add_parser("check"); p.add_argument("--snap", default="logs/board_snap.json"); p.add_argument("--refresh", action="store_true"); p.set_defaults(fn=cmd_check)
     p = sub.add_parser("export"); p.add_argument("out_dir", nargs="?", default="."); p.set_defaults(fn=cmd_export)
     p = sub.add_parser("find"); p.add_argument("query"); p.add_argument("--snap", default="logs/board_snap.json"); p.add_argument("--refresh", action="store_true"); p.set_defaults(fn=cmd_find)
+    p = sub.add_parser("sync"); p.set_defaults(fn=cmd_sync)
+    p = sub.add_parser("bom-edit"); p.add_argument("--set", dest="sets", action="append", default=[], metavar="DES:KEY=VALUE"); p.add_argument("--json", dest="json_file", default=None); p.add_argument("--sync", action="store_true"); p.add_argument("--timeout", type=int, default=180); p.set_defaults(fn=cmd_bom_edit)
+    p = sub.add_parser("part"); p.add_argument("codes", nargs="+"); p.add_argument("--compare-des", default=None); p.add_argument("--snap", default="logs/board_snap.json"); p.add_argument("--out", default=None); p.set_defaults(fn=cmd_part)
+    p = sub.add_parser("verify"); p.add_argument("--sync", action="store_true"); p.add_argument("--snap", default="logs/board_snap.json"); p.add_argument("--drc-out", default="logs/drc.json"); p.set_defaults(fn=cmd_verify)
     a = ap.parse_args()
     a.fn(a)
 
