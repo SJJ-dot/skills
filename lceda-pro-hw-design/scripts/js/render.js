@@ -1,0 +1,10 @@
+const info=await eda.dmt_Project.getCurrentProjectInfo();
+const b=info.data.find(x=>x.pcb&&x.pcb.uuid);
+const t=await eda.dmt_EditorControl.openDocument(b.pcb.uuid);
+await eda.dmt_EditorControl.waitForDocumentReady(t);
+await eda.dmt_EditorControl.activateDocument(t);
+await eda.pcb_Document.zoomToBoardOutline();
+await new Promise(r=>setTimeout(r,1000));
+const img=await eda.dmt_EditorControl.getCurrentRenderedAreaImage(t);
+await eda.sys_FileSystem.saveFileToFileSystem('__OUT__', img);
+return {saved:true};

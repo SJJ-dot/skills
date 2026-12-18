@@ -1,0 +1,9 @@
+# EDA / 工具运行时产物
+logs/
+.lceda_state.json
+backup_before_*/
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
