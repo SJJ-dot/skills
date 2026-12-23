@@ -1,12 +1,13 @@
 ---
 name: lceda-pro-hw-design
 display_name: "嘉立创EDA布线加速"
+display_name_zh: "嘉立创EDA布线加速"
 display_name_en: "LCEDA Pro Routing Accelerator"
-description: "布线加速：用嘉立创EDA专业版完成点对点/多网络 A* 布线、改板落线、BOM/器件属性变更、同步与 DRC 收敛；涉及嘉立创EDA、lceda-pro、PCB 改板、布线、A* 走线、BOM、DRC 时使用。"
-description_zh: "布线加速"
+description: "嘉立创EDA专业版布线加速与改板：A* 自动布线、一次落线、BOM/器件属性变更、同步与 DRC 收敛；涉及嘉立创EDA、lceda-pro、PCB 改板、布线、BOM、DRC 时使用。"
+description_zh: "嘉立创EDA专业版布线加速与改板：A* 自动布线、一次落线、BOM/器件属性变更、同步与 DRC 收敛；涉及嘉立创EDA、lceda-pro、PCB 改板、布线、BOM、DRC 时使用。"
+description_en: "Accelerate PCB routing and board edits in LCEDA Pro: A* routing, one-shot application, BOM/property edits, sync and DRC convergence. Use for LCEDA Pro, PCB routing, BOM edits or DRC."
 agent_created: true
 ---
-
 # 嘉立创EDA专业版 · 布线加速与改板
 
 **核心目标：把改板和布线做快做对。** 本地快照缓存 + 本地几何规划/属性批量修改 + 最少 EDA 会话调用（一次落线/一次同步、一次重启、一次 DRC）。覆盖走线，也覆盖同封装换料、BOM 属性变更等改板操作。

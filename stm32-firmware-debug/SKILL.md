@@ -1,8 +1,12 @@
 ---
 name: stm32-firmware-debug
-description: Drive STM32 firmware toolchains from an AI agent: Keil UV4 builds, OpenOCD/ST-Link flashing, serial port monitoring, Modbus CRC16, SWD RAM reads, and evidence-driven debugging. Use when the user mentions Keil/UV4, OpenOCD, ST-Link/SWD, serial monitoring, Modbus CRC, firmware flashing, or embedded bug debugging. Provides generic tool invocation methods only, with no project-specific paths, addresses, frames, or parameters.
+display_name: "STM32固件调试"
+display_name_zh: "STM32固件调试"
+display_name_en: "STM32 Firmware Debug"
+description: "驱动 STM32 固件工具链：Keil UV4 构建、OpenOCD/ST-Link 烧录、串口监控、Modbus CRC16、SWD 直读 RAM 与证据驱动调试；涉及 Keil/UV4、OpenOCD、ST-Link/SWD、串口、Modbus CRC、固件烧录或嵌入式调试时使用。"
+description_zh: "驱动 STM32 固件工具链：Keil UV4 构建、OpenOCD/ST-Link 烧录、串口监控、Modbus CRC16、SWD 直读 RAM 与证据驱动调试；涉及 Keil/UV4、OpenOCD、ST-Link/SWD、串口、Modbus CRC、固件烧录或嵌入式调试时使用。"
+description_en: "Drive STM32 firmware toolchains from an AI agent: Keil UV4 builds, OpenOCD/ST-Link flashing, serial port monitoring, Modbus CRC16, SWD RAM reads, and evidence-driven debugging. Use when the user mentions Keil/UV4, OpenOCD, ST-Link/SWD, serial monitoring, Modbus CRC, firmware flashing, or embedded bug debugging. Provides generic tool invocation methods only, with no project-specific paths, addresses, frames, or parameters."
 ---
-
 # STM32 Firmware Debug
 
 ## Overview
