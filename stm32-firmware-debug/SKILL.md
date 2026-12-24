@@ -16,7 +16,7 @@ Provide a repeatable way to drive the firmware toolchain from an AI agent: build
 ## Core Principles
 
 1. **Never invent project-specific values.** Read them from the current project's docs/code, or ask the user. Use placeholders in examples.
-2. **Confirm tool paths before invoking.** Resolve the actual executable and project file paths in the current environment; do not assume installed locations.
+2. **Confirm tool paths before invoking.** Resolve the actual executable and project file paths in the current environment; do not assume installed locations. For Keil UV4, see the "Tool Discovery: Keil MDK (UV4)" section in `references/tool_invocation.md` for typical install locations and how to locate `UV4.exe`.
 3. **Verify every stage before moving on.** Build log clean -> flash verified -> runtime evidence captured. Do not skip stages.
 4. **Prefer evidence over guesses.** For hard-to-reproduce bugs, add step logs first, ask the user to run and report, then locate the root cause from the logs.
 5. **Keep project conventions out of this skill.** This skill holds methods, not the target project's addresses, frames, profiles, or calibration values.

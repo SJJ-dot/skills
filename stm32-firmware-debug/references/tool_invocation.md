@@ -81,3 +81,31 @@ function Get-Crc16([byte[]]$d) {
 - Firmware defaults in Flash: bump a config version so stale values are not retained.
 - SWD reads: re-resolve `.map` addresses after every rebuild.
 - Close competing serial utilities before listening.
+
+## Tool Discovery: Keil MDK (UV4)
+
+Known install location on this machine (verified 2026-12-24):
+
+```
+C:\Users\s\AppData\Local\Keil_v5\UV4\UV4.exe
+```
+
+Keil MDK is commonly installed per-user under `%LOCALAPPDATA%`, not in `C:\Program Files`. When resolving the UV4 path on any machine, check these locations in order:
+
+1. `%LOCALAPPDATA%\Keil_v5\UV4\UV4.exe`  (i.e. `C:\Users\<user>\AppData\Local\Keil_v5\UV4\UV4.exe`)
+2. `C:\Keil_v5\UV4\UV4.exe`
+3. `C:\Program Files\Keil_v5\UV4\UV4.exe` / `C:\Program Files (x86)\Keil_v5\UV4\UV4.exe`
+
+Quick PowerShell discovery:
+
+```
+Get-ChildItem "$env:LOCALAPPDATA\Keil_v5\UV4\UV4.exe",
+              "C:\Keil_v5\UV4\UV4.exe",
+              "C:\Program Files\Keil_v5\UV4\UV4.exe" -ErrorAction SilentlyContinue |
+  Select-Object -ExpandProperty FullName
+```
+
+Related paths under a Keil install (useful for device packs / Flash algorithms):
+
+- Device Family Packs: `%LOCALAPPDATA%\Keil_v5\ARM\PACK\<Vendor>\<Family>\<Version>\`
+- e.g. `GigaDevice\GD32F5xx_DFP\<version>\` contains the GD32F5 Flash algorithm used by ST-Link / J-Link / CMSIS-DAP in Keil.
